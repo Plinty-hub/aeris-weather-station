@@ -1,0 +1,9 @@
+﻿# Build / local verification artefacts
+build/
+artifacts/
+tools/_vendor/
+__pycache__/
+*.pyc
+*.pyo
+.pio/
+.vscode/
