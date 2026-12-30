@@ -39,8 +39,9 @@ VALUE_CHARS = sorted({ord(c) for c in " 0123456789%.:-+?°APM"})
 
 # file, C symbol, point size (px), variable-font weight, characters
 FONTS = [
-    ("Outfit-Variable.ttf", "FontHero", 76, 650, list(range(0x2D, 0x3A)) + [0x00B0], "Outfit SemiBold 76 (hero numerals)"),
-    ("Outfit-Variable.ttf", "FontHero60", 60, 650, list(range(0x2D, 0x3A)) + [0x00B0], "Outfit SemiBold 60 (compact hero numerals)"),
+    ("Outfit-Variable.ttf", "FontHero", 76, 650, [0x2D, 0x00B0] + list(range(0x30, 0x3A)), "Outfit SemiBold 76 (hero numerals)"),
+    ("Outfit-Variable.ttf", "FontHero60", 60, 650, [0x2D, 0x00B0] + list(range(0x30, 0x3A)), "Outfit SemiBold 60 (compact hero numerals)"),
+    ("Outfit-Variable.ttf", "FontAqi", 40, 650, list(range(0x30, 0x3A)) + [0x2D], "Outfit SemiBold 40 (AQI gauge numerals)"),
     ("Outfit-Variable.ttf", "FontTitle", 24, 650, TITLE_CHARS, "Outfit SemiBold 24 (title subset)"),
     ("Outfit-Variable.ttf", "FontValue", 20, 550, VALUE_CHARS, "Outfit Medium 20 (numeric subset)"),
     ("Manrope-Variable.ttf", "FontBody", 16, 650, LATIN, "Manrope SemiBold 16 (body)"),

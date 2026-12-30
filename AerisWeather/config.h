@@ -2,7 +2,7 @@
 #include <Arduino.h>
 
 // ───────────────────────────── AERIS identity ─────────────────────────────
-#define AERIS_VERSION       "1.0.1"
+#define AERIS_VERSION       "1.0.2"
 #define AERIS_NAME          "AERIS"
 #define SCREEN_W            320
 #define SCREEN_H            240

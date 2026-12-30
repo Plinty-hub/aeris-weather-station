@@ -29,6 +29,7 @@ for name in ("boot", "loading", "error"):
 # A hardware-rendered still of the repaired overcast orb, and a stepping sheet.
 Image.open(SRC / "variants" / "variant02.png").resize((640, 480), Image.Resampling.NEAREST).save(SHOTS / "overcast-fixed.png")
 (SHOTS / "overcast-animation-frames.png").write_bytes((SRC / "orb-animation-v2" / "orb_animation_v2_montage.png").read_bytes())
+(SHOTS / "air-aqi-cases.png").write_bytes((SRC / "air-cases" / "aqi_cases_montage.png").read_bytes())
 
 W, H = 2220, 1466
 margin, gap, tile_w, tile_h, label_h, row_gap, header, cols = 75, 45, 640, 480, 88, 42, 208, 3
@@ -89,6 +90,6 @@ for i, (fn, num, desc) in enumerate(tiles):
     nw = d.textlength(num, font=f_num)
     d.text((x + 8 + nw + 8, y + tile_h + 18), desc, font=f_label, fill=(208, 225, 238))
 d.text((margin, H - 43), "Captured from the ESP32 framebuffer  /  320 x 240 pixels  /  no API key required", font=f_desc, fill=(121, 150, 174))
-d.text((W - margin, H - 43), "AERIS 1.0.1", font=f_label, fill=(223, 235, 244), anchor="ra")
+d.text((W - margin, H - 43), "AERIS 1.0.2", font=f_label, fill=(223, 235, 244), anchor="ra")
 bg.save(ROOT / "docs" / "gallery.png", optimize=True)
 print("gallery", bg.size, (ROOT / "docs" / "gallery.png").stat().st_size)

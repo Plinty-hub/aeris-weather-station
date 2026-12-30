@@ -122,6 +122,16 @@ void handleDebugSerial() {
     } else if (c == 'x') {
       demoStaticScreen = true;
       Serial.println("[demo] animation paused for frame stepping");
+    } else if (c == 'q') {
+      static const float aqiCases[] = {32.0f, 99.0f, 100.0f, 153.0f, 7.0f, -1.0f};
+      static int aqiCase = 0;
+      float aqi = aqiCases[aqiCase++ % 6];
+      gAeris.wx.air.valid = aqi >= 0.0f ? 1 : 0;
+      if (aqi >= 0.0f) gAeris.wx.air.europeanAqi = aqi;
+      currentPage = PAGE_AIR;
+      demoStaticScreen = false;
+      showPage(currentPage);
+      Serial.printf("[demo] aqi=%.0f valid=%u\n", aqi, gAeris.wx.air.valid);
     }
   }
 }

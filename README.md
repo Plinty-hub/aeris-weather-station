@@ -6,6 +6,24 @@ A polished, touch-driven weather dashboard for the classic **ESP32‑2432S028 / 
 
 Every app screen in that gallery is composed from pixels read back from the ESP32's own ILI9341 GRAM — not a desktop mock-up. The full-size captures are in [docs/screenshots](docs/screenshots).
 
+## v1.0.2 — air quality gauge readability
+
+On the Air page, the 60 px hero numeral style was too wide for the 76 px interior of the circular gauge. A real reading of **32** came right up to the arc on both sides.
+
+Fixed in **v1.0.2**:
+
+- Added a dedicated 40 px Outfit numeral face for the AQI gauge. Two-digit readings are now about 44 px wide, leaving roughly 16 px of breathing room on each side, and the number is optically centred inside the ring.
+- Readings of **100 or more** automatically step down to the existing compact title face, so even three-digit pollution episodes stay clear of the arc.
+- Reclaimed flash space by removing the unused `.` and `/` glyphs from the hero numeral fonts. The build still fits the stock default app partition with no settings changes required.
+
+The actual hardware framebuffer for the reported **32** reading, plus boundary cases stepped on the device:
+
+![Air quality gauge values including the reported 32, verified on hardware](docs/screenshots/air-aqi-cases.png)
+
+The complete Air page:
+
+![AERIS Air page with the new centred AQI readout](docs/screenshots/air.png)
+
 ## v1.0.1 — weather orb fix
 
 The first live build animated the weather orb by erasing and redrawing primitives directly on the LCD. A phone camera caught the mid-redraw states: the overcast clouds looked like a white blob, then momentarily lost half their pixels or flashed. The overcast artwork also layered two similar bright clouds so tightly that they read as one irregular shape at 44 px.
@@ -94,7 +112,7 @@ When connected, the same setup page is also served at `http://<station-ip>/` on 
    - **ArduinoJson by Benoît Blanchon** — **7.4.3**
 3. Board settings used for the checked build: **ESP32 Dev Module**, 240 MHz CPU, 80 MHz flash, QIO, 4 MB, default partition scheme, PSRAM disabled, upload 921600, port COM3. The standard library config already present on this PC works with no edits.
 4. Board configuration lives in the TFT_eSPI library's [User_Setup.h](hardware/TFT_eSPI_User_Setup.h), not in this sketch. A fresh TFT_eSPI install needs those defines. The display must stay on the default VSPI port; do not add `USE_HSPI_PORT` for the display. No `XPT2046_Touchscreen` library is required.
-5. Click **Upload**. With core 3.3.12 the checked v1.0.1 build occupied **1,303,463 bytes (99%)** of the default app partition and **55,948 bytes** of static RAM. The margin is intentionally small; if you add large features, choose a larger app partition (e.g. Huge App) in Arduino IDE.
+5. Click **Upload**. With core 3.3.12 the checked v1.0.2 build occupied **1,306,539 bytes (99%)** of the default app partition and **55,948 bytes** of static RAM. The margin is intentionally small; if you add large features, choose a larger app partition (e.g. Huge App) in Arduino IDE.
 
 Command-line equivalent on this PC:
 
@@ -144,6 +162,7 @@ After a successful fetch the whole parsed forecast (~1.5 KB) is stored as a vers
 - Captured and inspected **real framebuffer readbacks** from the ESP32 for Today, Hourly, 7 Days, Air, Settings, boot, loading, empty/error, and setup screens. Fixed real rendering defects found this way: rounded-corner math, clipped labels, overlapping chart title/hint and pollutant headings, overlapping brightness buttons, and background gradient banding.
 - Exercised all 12 weather palettes and every icon path on the hardware in a verification build (see `artifacts/hardware/variants/` in this workspace if you want the raw matrix).
 - After the user's phone video exposed the orb tearing, captured the stepped animation frames from the ESP32 again (ticks 0–30 individually, then 8, 16 … 56). The white foreground cloud stayed a constant 397 pixels in every captured frame and the rear layer changed only by its intended slide — no blank, half-drawn or flashing frames. Then built, uploaded and confirmed **v1.0.1** live with a real `Overcast, 10.3 C` forecast and ~211 KB free heap.
+- After the user's photo showed AQI **32** crowding the Air gauge, rendered and captured the reported value plus **99, 100, 153, 7** and the unavailable `--` state on the real display. Then built, uploaded and confirmed **v1.0.2** live; the Open-Meteo response on the station reported `EU AQI 32` for real, with the new face active.
 - Real touch input was detected on the XPT2046 HSPI bus and navigated from Air to Settings on the actual board. The default calibration mapping lined up with those taps. The four-point calibration workflow itself was compiled and reviewed but not physically completed during this session (it needs four deliberate holds).
 - **Still not physically exercised:** the four-hold touch-calibration wizard, dimming changes on the actual backlight, and long-duration power-cycle behaviour. These paths compile and their logic was reviewed; call them out if anything there looks off on your unit.
 

@@ -2,6 +2,7 @@
 #include "config.h"
 #include "fonts/FontHero.h"
 #include "fonts/FontHero60.h"
+#include "fonts/FontAqi.h"
 #include "fonts/FontTitle.h"
 #include "fonts/FontValue.h"
 #include "fonts/FontBody.h"
@@ -236,7 +237,7 @@ void applyTheme() {
 }
 
 // ─────────────────────────────── fonts / text ─────────────────────────────
-enum FontId : uint8_t { F_NONE = 0, F_HERO, F_HERO60, F_TITLE, F_VALUE, F_BODY, F_SMALL };
+enum FontId : uint8_t { F_NONE = 0, F_HERO, F_HERO60, F_AQI, F_TITLE, F_VALUE, F_BODY, F_SMALL };
 FontId currentFont = F_NONE;
 
 void setFont(FontId f) {
@@ -246,6 +247,7 @@ void setFont(FontId f) {
   switch (f) {
     case F_HERO:   ptr = FontHero; break;
     case F_HERO60: ptr = FontHero60; break;
+    case F_AQI:    ptr = FontAqi; break;
     case F_TITLE:  ptr = FontTitle; break;
     case F_VALUE:  ptr = FontValue; break;
     case F_BODY:   ptr = FontBody; break;
@@ -1320,11 +1322,15 @@ void drawAir() {
   char value[16];
   if (a.valid) snprintf(value, sizeof(value), "%d", (int)lroundf(a.europeanAqi));
   else snprintf(value, sizeof(value), "--");
-  int vw = textW(value, F_HERO60);
-  if (a.valid && vw <= 84) {
-    txtCenter(cx, 82, value, F_HERO60, C_INK, C_CARD);
+  // Keep the reading optically centred well inside the 76 px interior of the
+  // gauge. Outfit at 40 px gives two-digit values ~44 px of width (about
+  // 16 px of air either side); three-digit readings step down to the title
+  // face so they can never brush the arcs even on a very polluted day.
+  int vw = textW(value, F_AQI);
+  if (vw <= 52) {
+    txtCenter(cx, 90, value, F_AQI, C_INK, C_CARD);
   } else {
-    txtCenter(cx, 86, value, F_TITLE, C_INK, C_CARD);
+    txtCenter(cx, 101, value, F_TITLE, C_INK, C_CARD);
   }
   txtCenter(cx, 150, a.valid ? aqiBand(a.europeanAqi) : "UNAVAILABLE", F_BODY, a.valid ? lighten(colAqi, 65) : C_MUTED, C_CARD);
   txtCenter(cx, 171, a.valid ? "EUROPEAN AQI" : "TRY AGAIN LATER", F_SMALL, C_MUTED, C_CARD);
