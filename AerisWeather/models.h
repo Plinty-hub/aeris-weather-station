@@ -92,11 +92,12 @@ struct Config {
   uint16_t version;
   uint8_t metric;             // 1: °C & km/h, 0: °F & mph
   uint8_t use24h;             // 1: 24-hour clock
-  uint8_t brightness;         // 15..100 (%)
+  uint8_t brightness;         // legacy v3 manual brightness (migrated to schedule)
   uint8_t autoLocation;       // 1: locate by public IP, 0: use requested city
   uint8_t locationDirty;      // resolve the city / IP location on next connect
   uint8_t reserved;
-  uint16_t reserved2;
+  uint8_t nightBrightness;    // 10..60 (%) used during 23:00-06:59
+  uint8_t autoDimEnabled;     // 1: schedule active, 0: stay at daytime PWM
   char ssid[33];
   char password[65];
   char requestedCity[48];

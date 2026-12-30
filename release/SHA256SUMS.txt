@@ -1,1 +1,1 @@
-14e86bfcfcb19dfa8569d20c2e4e08611eab9c116640a36de5ca088002807010  AerisWeather-v1.0.2-esp32.bin
+6d1dde9a0c1e096ecb4300a9b27e61d335ea83d05eb96cb34fe37b7d5ea8aea5  AerisWeather-v1.1.0-esp32.bin

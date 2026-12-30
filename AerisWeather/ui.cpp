@@ -66,6 +66,19 @@ constexpr int CHART_X = 10, CHART_Y = 62, CHART_W = 300, CHART_H = 88;
 constexpr int CHART_L = 27, CHART_R = 297, CHART_T = 88, CHART_B = 127, CHART_BAR_BASE = 144;
 constexpr int ORB_W = ORB_RI * 2 + 1;
 
+// Settings layout: two compact preference cards, one full-width lighting card
+// (Auto-Dim toggle + Night Brightness slider), and three action buttons.
+constexpr int SET_COL_X[2] = {10, 163};
+constexpr int SET_TOP_Y = 62;
+constexpr int SET_CARD_W = 147;
+constexpr int SET_TOP_H = 32;
+constexpr int LIGHT_X = 10, LIGHT_Y = 98, LIGHT_W = 300, LIGHT_H = 60;
+constexpr int SWITCH_X = 262, SWITCH_Y = 102, SWITCH_W = 36, SWITCH_H = 18;
+constexpr int SLIDER_XMIN = 30, SLIDER_XMAX = 290, SLIDER_Y = 147;
+constexpr int ACTION_Y = 162, ACTION_H = 32;
+constexpr int ACTION_X[3] = {10, 106, 223};
+constexpr int ACTION_W[3] = {84, 105, 87};
+
 // A tiny in-RAM drawing surface for the animated hero orb. It implements only
 // the primitives the weather glyph needs; avoiding TFT_eSprite keeps this fix
 // comfortably inside the default app partition.
@@ -852,6 +865,7 @@ void drawHourly();
 void drawWeek();
 void drawAir();
 void drawSettings();
+void drawLightingCard();
 }
 
 void UI::begin() {
@@ -860,22 +874,17 @@ void UI::begin() {
   applyTheme();
 }
 
-void UI::applyBrightness(uint8_t percent) {
-  percent = constrain((int)percent, 0, 100);
+void UI::setBacklightPwm(uint8_t value) {
   static bool attached = false;
   if (!attached) {
-    attached = ledcAttach(TFT_BL, 5000, 8);
-    if (!attached) Serial.println("[ui] LEDC attach failed; backlight left at full");
+    // ESP32 Arduino core 3.x LEDC API. GPIO 21 is TFT_BL on the CYD.
+    // TFT_eSPI's init briefly drives it high for full illumination; attaching
+    // LEDC immediately afterwards hands the pin to hardware PWM.
+    static_assert(BACKLIGHT_GPIO == 21, "AERIS targets GPIO 21 backlight");
+    attached = ledcAttach(21, 5000, 8);
+    if (!attached) Serial.println("[light] ERROR: ledcAttach(21,5000,8) failed");
   }
-  if (attached) {
-    float f = (float)percent / 100.0f;
-    // Perceptual gamma curve, with a small illuminated floor so 15% stays legible.
-    uint32_t duty = (uint32_t)lroundf(powf(f, 1.7f) * 255.0f);
-    if (duty < 10) duty = 10;
-    if (duty > 255) duty = 255;
-    ledcWrite(TFT_BL, duty);
-    Serial.printf("[ui] brightness %u%% -> PWM duty %lu\n", (unsigned)percent, (unsigned long)duty);
-  }
+  if (attached) ledcWrite(21, value);
 }
 
 void UI::drawBoot() {
@@ -1006,6 +1015,11 @@ void UI::refreshTopbar() {
   drawTopbar();
 }
 
+void UI::refreshLightingControl() {
+  applyTheme();
+  drawLightingCard();
+}
+
 void UI::animateNow() {
   if (gAeris.wx.dailyCount == 0) return;
   gAeris.rt.animTick++;
@@ -1030,16 +1044,21 @@ int UI::hourIndexAt(int x, int y) {
 
 SettingsAction UI::settingsActionAt(int x, int y) {
   auto inside = [&](int rx, int ry, int rw, int rh) { return x >= rx && x < rx + rw && y >= ry && y < ry + rh; };
-  if (inside(10, 62, 147, 40)) return SA_UNITS;
-  if (inside(163, 62, 147, 40)) return SA_CLOCK;
-  int dxm = x - 124, dym = y - 128;
-  if (dxm * dxm + dym * dym <= 16 * 16) return SA_BRIGHT_DOWN;
-  int dxp = x - 145, dyp = y - 128;
-  if (dxp * dxp + dyp * dyp <= 16 * 16) return SA_BRIGHT_UP;
-  if (inside(163, 108, 147, 40)) return SA_REFRESH;
-  if (inside(10, 154, 147, 40)) return SA_PORTAL;
-  if (inside(163, 154, 147, 40)) return SA_CALIBRATE;
+  if (inside(SET_COL_X[0], SET_TOP_Y, SET_CARD_W, SET_TOP_H)) return SA_UNITS;
+  if (inside(SET_COL_X[1], SET_TOP_Y, SET_CARD_W, SET_TOP_H)) return SA_CLOCK;
+  // Whole Auto-Dim row is touchable, not just the small switch graphic.
+  if (inside(LIGHT_X, LIGHT_Y, LIGHT_W, 25)) return SA_AUTO_DIM;
+  // Slider hit area includes the knob and generous vertical padding.
+  if (inside(LIGHT_X, LIGHT_Y + 26, LIGHT_W, LIGHT_H - 26)) return SA_NIGHT_SLIDER;
+  for (int i = 0; i < 3; i++) {
+    if (inside(ACTION_X[i], ACTION_Y, ACTION_W[i], ACTION_H)) return (SettingsAction)(SA_REFRESH + i);
+  }
   return SA_NONE;
+}
+
+uint8_t UI::nightBrightnessAt(int x) {
+  float t = (float)(constrain(x, SLIDER_XMIN, SLIDER_XMAX) - SLIDER_XMIN) / (float)(SLIDER_XMAX - SLIDER_XMIN);
+  return (uint8_t)constrain((int)lroundf(NIGHT_PCT_MIN + t * (NIGHT_PCT_MAX - NIGHT_PCT_MIN)), NIGHT_PCT_MIN, NIGHT_PCT_MAX);
 }
 
 void UI::drawCalibrationTarget(uint8_t index, uint16_t rawX, uint16_t rawY) {
@@ -1349,18 +1368,40 @@ void drawAir() {
 }
 
 // ─────────────────────────────── Settings page ────────────────────────────
-constexpr int SET_COL_X[2] = {10, 163};
-constexpr int SET_ROW_Y[3] = {62, 108, 154};
-constexpr int SET_CARD_W = 147;
-constexpr int SET_CARD_H = 40;
-constexpr int BR_MINUS_CX = 124, BR_PLUS_CX = 145, BR_CY = 128, BR_R = 9;
+void drawSettingCard(int col, const char *label, const char *value) {
+  int x = SET_COL_X[col], y = SET_TOP_Y;
+  drawCard(x, y, SET_CARD_W, SET_TOP_H, 10, C_CARD, C_CARD_BRD);
+  txt(x + 12, y + 2, label, F_SMALL, C_MUTED, C_CARD);
+  String val = fitText(String(value), F_BODY, SET_CARD_W - 20);
+  txt(x + 12, y + 13, val.c_str(), F_BODY, C_INK, C_CARD);
+}
 
-void drawSettingCard(int col, int row, const char *label, const char *value) {
-  int x = SET_COL_X[col], y = SET_ROW_Y[row];
-  drawCard(x, y, SET_CARD_W, SET_CARD_H, 11, C_CARD, C_CARD_BRD);
-  txt(x + 12, y + 5, label, F_SMALL, C_MUTED, C_CARD);
-  String val = fitText(String(value), F_BODY, SET_CARD_W - 16);
-  txt(x + 12, y + 17, val.c_str(), F_BODY, C_INK, C_CARD);
+void drawLightingCard() {
+  const bool on = gAeris.cfg.autoDimEnabled != 0;
+  const uint8_t night = gAeris.cfg.nightBrightness;
+  char pct[8];
+  drawCard(LIGHT_X, LIGHT_Y, LIGHT_W, LIGHT_H, 14, C_CARD, C_CARD_BRD);
+
+  // Auto-Dim header row + tactile pill switch (the entire row is touchable).
+  txt(LIGHT_X + 12, LIGHT_Y + 3, "AUTO-DIM", F_SMALL, C_MUTED, C_CARD);
+  txtRight(SWITCH_X - 8, LIGHT_Y + 3, on ? "ON" : "OFF", F_SMALL, on ? lighten(currentTheme.accent, 55) : C_MUTED, C_CARD);
+  uint16_t track = on ? currentTheme.accent : mix565(C_CARD, C_MUTED_DIM, 170);
+  tft.fillSmoothRoundRect(SWITCH_X, SWITCH_Y, SWITCH_W, SWITCH_H, 9, track, C_CARD);
+  int knobX = on ? SWITCH_X + SWITCH_W - 10 : SWITCH_X + 10;
+  tft.fillCircle(knobX, SWITCH_Y + SWITCH_H / 2, 7, on ? C_NAV_DARK : C_MUTED);
+  tft.drawFastHLine(LIGHT_X + 12, LIGHT_Y + 25, LIGHT_W - 24, mix565(C_CARD, C_CARD_BRD, 150));
+
+  // Night Brightness live readout.
+  txt(LIGHT_X + 12, LIGHT_Y + 26, "NIGHT BRIGHTNESS", F_SMALL, C_MUTED, C_CARD);
+  snprintf(pct, sizeof(pct), "%u%%", (unsigned)night);
+  txtRight(LIGHT_X + LIGHT_W - 12, LIGHT_Y + 22, pct, F_BODY, lighten(currentTheme.accent, 55), C_CARD);
+
+  // Slider: rounded track, filled accent portion and a 16 px knob.
+  int knob = SLIDER_XMIN + (int)lroundf((float)(night - NIGHT_PCT_MIN) * (SLIDER_XMAX - SLIDER_XMIN) / (float)(NIGHT_PCT_MAX - NIGHT_PCT_MIN));
+  tft.fillRoundRect(SLIDER_XMIN, SLIDER_Y - 2, SLIDER_XMAX - SLIDER_XMIN + 1, 5, 2, mix565(C_CARD, C_CARD_BRD, 205));
+  tft.fillRoundRect(SLIDER_XMIN, SLIDER_Y - 2, max(6, knob - SLIDER_XMIN + 1), 5, 2, currentTheme.accent);
+  tft.fillCircle(knob, SLIDER_Y, 8, currentTheme.accent);
+  tft.fillCircle(knob, SLIDER_Y, 2, C_CARD);
 }
 
 void drawSettings() {
@@ -1371,25 +1412,17 @@ void drawSettings() {
   txtRight(307, 40, netLabel.c_str(), F_SMALL, gAeris.rt.wifiConnected ? C_MUTED : C_CORAL, (uint16_t)bgAt(46));
 
   snprintf(val, sizeof(val), "\xC2\xB0%c / %s", gAeris.cfg.metric ? 'C' : 'F', gAeris.cfg.metric ? "km/h" : "mph");
-  drawSettingCard(0, 0, "UNITS", val);
-  drawSettingCard(1, 0, "CLOCK", gAeris.cfg.use24h ? "24-hour" : "12-hour AM/PM");
+  drawSettingCard(0, "UNITS", val);
+  drawSettingCard(1, "CLOCK", gAeris.cfg.use24h ? "24-hour" : "12-hour AM/PM");
+  drawLightingCard();
 
-  // Brightness card with its two round tactile controls.
-  int bx = SET_COL_X[0], by = SET_ROW_Y[1];
-  drawCard(bx, by, SET_CARD_W, SET_CARD_H, 11, C_CARD, C_CARD_BRD);
-  txt(bx + 12, by + 5, "BRIGHTNESS", F_SMALL, C_MUTED, C_CARD);
-  snprintf(val, sizeof(val), "%u%%", (unsigned)gAeris.cfg.brightness);
-  txt(bx + 12, by + 17, val, F_BODY, C_INK, C_CARD);
-  uint16_t buttonBg = mix565(C_CARD, currentTheme.accent, 48);
-  tft.fillCircle(BR_MINUS_CX, BR_CY, BR_R, buttonBg);
-  tft.fillCircle(BR_PLUS_CX, BR_CY, BR_R, buttonBg);
-  tft.drawFastHLine(BR_MINUS_CX - 3, BR_CY, 7, lighten(currentTheme.accent, 60));
-  tft.drawFastHLine(BR_PLUS_CX - 3, BR_CY, 7, lighten(currentTheme.accent, 60));
-  tft.drawFastVLine(BR_PLUS_CX, BR_CY - 3, 7, lighten(currentTheme.accent, 60));
-
-  drawSettingCard(1, 1, "FORECAST", "Refresh now");
-  drawSettingCard(0, 2, "NETWORK & CITY", "Wi-Fi & city");
-  drawSettingCard(1, 2, "TOUCH", "Calibrate touch");
+  static const char *actions[3] = {"Refresh", "Wi-Fi & city", "Calibrate"};
+  for (int i = 0; i < 3; i++) {
+    int x = ACTION_X[i], w = ACTION_W[i];
+    drawCard(x, ACTION_Y, w, ACTION_H, 11, C_CARD, C_CARD_BRD);
+    String label = fitText(String(actions[i]), F_BODY, w - 8);
+    txtCenter(x + w / 2, ACTION_Y + 4, label.c_str(), F_BODY, C_INK, C_CARD);
+  }
 }
 
 } // namespace

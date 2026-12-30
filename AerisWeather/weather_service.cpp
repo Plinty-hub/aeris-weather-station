@@ -65,7 +65,9 @@ void WeatherService::makeDefaultConfig() {
   c.version = CFG_VERSION;
   c.metric = 1;
   c.use24h = 1;
-  c.brightness = 75;
+  c.brightness = 100;        // legacy field retained for NVS layout compatibility
+  c.nightBrightness = NIGHT_PCT_DEFAULT;
+  c.autoDimEnabled = 1;
   c.autoLocation = 1;
   c.locationDirty = 1;
   c.lat = FALLBACK_LAT;
@@ -96,7 +98,8 @@ bool WeatherService::loadConfig() {
   Config c;
   bool ok = p.getBytesLength(PREF_CFG) == sizeof(c) && p.getBytes(PREF_CFG, &c, sizeof(c)) == sizeof(c);
   p.end();
-  if (!ok || c.magic != CFG_MAGIC || c.version != CFG_VERSION) return false;
+  if (!ok || c.magic != CFG_MAGIC || (c.version != CFG_VERSION && c.version != 3)) return false;
+  bool migrated = c.version == 3;
   c.ssid[sizeof(c.ssid) - 1] = 0;
   c.password[sizeof(c.password) - 1] = 0;
   c.requestedCity[sizeof(c.requestedCity) - 1] = 0;
@@ -105,7 +108,20 @@ bool WeatherService::loadConfig() {
   c.region[sizeof(c.region) - 1] = 0;
   c.timezone[sizeof(c.timezone) - 1] = 0;
   c.brightness = constrain((int)c.brightness, 15, 100);
+  if (migrated) {
+    // v3 used the two bytes now holding these fields as reserved zeros. Keep
+    // Wi-Fi, city and other settings, and give the new schedule safe defaults.
+    c.version = CFG_VERSION;
+    c.nightBrightness = NIGHT_PCT_DEFAULT;
+    c.autoDimEnabled = 1;
+  }
+  c.nightBrightness = (uint8_t)constrain((int)c.nightBrightness, NIGHT_PCT_MIN, NIGHT_PCT_MAX);
+  c.autoDimEnabled = c.autoDimEnabled ? 1 : 0;
   gAeris.cfg = c;
+  if (migrated) {
+    saveConfig();
+    Serial.printf("[cfg] migrated v3 -> v%d: auto-dim ON, night brightness %u%%\n", CFG_VERSION, c.nightBrightness);
+  }
   return true;
 }
 
@@ -238,7 +254,8 @@ String WeatherService::renderPage() {
   page.replace(F("{{IMPERIAL_CHECKED}}"), c.metric ? F("") : F("checked"));
   page.replace(F("{{CLOCK24_CHECKED}}"), c.use24h ? F("checked") : F(""));
   page.replace(F("{{CLOCK12_CHECKED}}"), c.use24h ? F("") : F("checked"));
-  page.replace(F("{{BRIGHTNESS}}"), String(c.brightness));
+  page.replace(F("{{NIGHT_BRIGHTNESS}}"), String(c.nightBrightness));
+  page.replace(F("{{AUTO_DIM_CHECKED}}"), c.autoDimEnabled ? F("checked") : F(""));
   page.replace(F("{{VERSION}}"), F(AERIS_VERSION));
   return page;
 }
@@ -303,8 +320,10 @@ void WeatherService::handleSave() {
   }
   c.metric = server.arg("units") == "metric" ? 1 : 0;
   c.use24h = server.arg("clock") == "24" ? 1 : 0;
-  int bright = server.hasArg("brightness") ? server.arg("brightness").toInt() : c.brightness;
-  c.brightness = (uint8_t)constrain(bright, 15, 100);
+  int night = server.hasArg("nightBrightness") ? server.arg("nightBrightness").toInt() : c.nightBrightness;
+  c.nightBrightness = (uint8_t)constrain(night, NIGHT_PCT_MIN, NIGHT_PCT_MAX);
+  c.autoDimEnabled = server.hasArg("autoDim") ? 1 : 0;
+  c.brightness = 100; // legacy field; the scheduled controller owns the backlight now
   c.locationDirty = 1;
   c.place[0] = 0;
   c.region[0] = 0;
@@ -333,6 +352,10 @@ void WeatherService::handleStatus() {
   json += String(c.lon, 4);
   json += F(",\"hasForecast\":");
   json += gAeris.wx.dailyCount > 0 ? F("true") : F("false");
+  json += F(",\"autoDim\":");
+  json += c.autoDimEnabled ? F("true") : F("false");
+  json += F(",\"nightBrightness\":");
+  json += String(c.nightBrightness);
   json += F(",\"freeHeap\":");
   json += String(ESP.getFreeHeap());
   json += F("}");

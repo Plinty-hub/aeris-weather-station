@@ -36,6 +36,19 @@ bool lastTouchDown = false;
 char lastClockKey[16] = "";
 bool clockKeyValid = false;
 bool noticeWasVisible = false;
+bool draggingNight = false;
+bool nightSettingDirty = false;
+uint32_t lastBacklightCheckMs = 0;
+uint8_t currentBacklightPwm = BACKLIGHT_PWM_MAX;
+
+void applyBacklightSchedule(bool force = false);
+uint8_t nightBrightnessToPwm(uint8_t percent);
+void previewNightBrightness(int x);
+void commitNightBrightness();
+
+#ifdef AERIS_DEMO_BUILD
+int demoLightHour = -1; // schedule test override; compiled out of production
+#endif
 
 void showPage(PageId p) {
   uint32_t t0 = millis();
@@ -132,6 +145,48 @@ void handleDebugSerial() {
       demoStaticScreen = false;
       showPage(currentPage);
       Serial.printf("[demo] aqi=%.0f valid=%u\n", aqi, gAeris.wx.air.valid);
+    } else if (c == 'h') {
+      static const int hours[] = {8, 20, 21, 22, 23, 0, 6, 7, -1};
+      static int hi = 0;
+      demoLightHour = hours[hi++ % 9];
+      applyBacklightSchedule(true);
+      Serial.printf("[demo] light hour override=%d\n", demoLightHour);
+    } else if (c == 'n') {
+      static const uint8_t nightCases[] = {10, 25, 40, 60};
+      static int ni = 0;
+      gAeris.cfg.nightBrightness = nightCases[ni++ % 4];
+      if (currentPage == PAGE_SETTINGS) UI::refreshLightingControl();
+      else { currentPage = PAGE_SETTINGS; showPage(currentPage); }
+      applyBacklightSchedule(true);
+      Serial.printf("[demo] nightBrightness=%u%% PWM=%u (not persisted)\n", gAeris.cfg.nightBrightness, nightBrightnessToPwm(gAeris.cfg.nightBrightness));
+    } else if (c == 't') {
+      gAeris.cfg.autoDimEnabled = gAeris.cfg.autoDimEnabled ? 0 : 1;
+      if (currentPage == PAGE_SETTINGS) UI::refreshLightingControl();
+      else { currentPage = PAGE_SETTINGS; showPage(currentPage); }
+      applyBacklightSchedule(true);
+      Serial.printf("[demo] autoDim=%u (not persisted)\n", gAeris.cfg.autoDimEnabled);
+    } else if (c == 'm') {
+      // Documentation screenshots should not expose the station's real SSID.
+      gAeris.cfg.ssid[0] = 0;
+      demoStaticScreen = false;
+      showPage(currentPage);
+      Serial.println("[demo] SSID masked in RAM only");
+    } else if (c == 'd') {
+      // Exercise the same preview/commit functions as a finger drag.
+      gAeris.cfg.autoDimEnabled = 1;
+      const int xs[] = {108, 120, 131, 143, 152, 160};
+      uint32_t t0 = millis();
+      for (int x : xs) previewNightBrightness(x);
+      uint32_t elapsed = millis() - t0;
+      Serial.printf("[demo] simulated drag -> %u%% in %lu ms for %u redraws, dirty=%u\n", gAeris.cfg.nightBrightness, (unsigned long)elapsed, (unsigned)(sizeof(xs) / sizeof(xs[0])), nightSettingDirty);
+      if (currentPage != PAGE_SETTINGS) { currentPage = PAGE_SETTINGS; showPage(currentPage); }
+      commitNightBrightness();
+      Serial.println("[demo] simulated drag persisted");
+    } else if (c == 'j') {
+      gAeris.cfg.autoDimEnabled = 1;
+      previewNightBrightness(108); // 25% default
+      commitNightBrightness();
+      Serial.printf("[demo] restored nightBrightness=%u%% (persisted)\n", gAeris.cfg.nightBrightness);
     }
   }
 }
@@ -142,6 +197,70 @@ uint32_t appNowUtc() {
   if (t > 1700000000) return (uint32_t)t;
   if (gAeris.wx.fetchedAt) return gAeris.wx.fetchedAt + (millis() - gAeris.rt.lastFetchAttemptMs) / 1000;
   return 0;
+}
+
+// ─────────────────────────── backlight schedule ────────────────────────────
+// Night Brightness is a user-facing 10..60% scale mapped linearly to a safe,
+// never-black 15..155 hardware PWM range. Evening/morning uses fixed PWM 100.
+uint8_t nightBrightnessToPwm(uint8_t percent) {
+  percent = (uint8_t)constrain((int)percent, NIGHT_PCT_MIN, NIGHT_PCT_MAX);
+  int span = NIGHT_PWM_MAX - NIGHT_PWM_MIN;
+  return (uint8_t)(NIGHT_PWM_MIN + ((int)(percent - NIGHT_PCT_MIN) * span + 25) / 50);
+}
+
+uint8_t scheduledBacklightPwm(int hour, const char *&band) {
+  if (!gAeris.cfg.autoDimEnabled) { band = "AUTO-OFF"; return BACKLIGHT_PWM_MAX; }
+  if (hour >= 8 && hour <= 20) { band = "DAY"; return BACKLIGHT_PWM_MAX; }
+  if (hour == 7 || hour == 21 || hour == 22) { band = "TRANSITION"; return BACKLIGHT_EVENING; }
+  band = "NIGHT";
+  return nightBrightnessToPwm(gAeris.cfg.nightBrightness);
+}
+
+void applyBacklightSchedule(bool force) {
+  time_t utc = time(nullptr);
+#ifdef AERIS_DEMO_BUILD
+  // The demo build has no Wi-Fi/NTP; use its fixture timestamp for stepping.
+  if (utc < 1700000000 && gAeris.wx.fetchedAt) utc = (time_t)(gAeris.wx.fetchedAt + (millis() - gAeris.rt.lastFetchAttemptMs) / 1000);
+#endif
+  if (utc < 1700000000) {
+    lastBacklightCheckMs = millis();
+    if (force) Serial.println("[light] waiting for NTP sync; backlight stays at safe full PWM");
+    return;
+  }
+  time_t local = (time_t)((int64_t)utc + gAeris.wx.utcOffsetSeconds);
+  struct tm tm;
+  gmtime_r(&local, &tm);
+  int hour = tm.tm_hour;
+#ifdef AERIS_DEMO_BUILD
+  if (demoLightHour >= 0) hour = demoLightHour;
+#endif
+  const char *band = "DAY";
+  uint8_t pwm = scheduledBacklightPwm(hour, band);
+  lastBacklightCheckMs = millis();
+  if (!force && pwm == currentBacklightPwm) return;
+  UI::setBacklightPwm(pwm);
+  currentBacklightPwm = pwm;
+  Serial.printf("[light] %02d:%02d local | auto=%u | night=%u%% | %s -> PWM %u\n",
+                hour, tm.tm_min, gAeris.cfg.autoDimEnabled, gAeris.cfg.nightBrightness, band, pwm);
+}
+
+void previewNightBrightness(int x) {
+  uint8_t v = UI::nightBrightnessAt(x);
+  if (v == gAeris.cfg.nightBrightness) return;
+  gAeris.cfg.nightBrightness = v;
+  nightSettingDirty = true;
+  UI::refreshLightingControl();
+  // Only a night-time change in PWM is written here; day/transition runs are
+  // unchanged. This is the live backlight preview while dragging.
+  applyBacklightSchedule(false);
+}
+
+void commitNightBrightness() {
+  if (!nightSettingDirty) return;
+  nightSettingDirty = false;
+  weather.saveConfig();
+  Serial.printf("[light] saved autoDim=%u nightBrightness=%u%% (PWM %u)\n",
+                gAeris.cfg.autoDimEnabled, gAeris.cfg.nightBrightness, nightBrightnessToPwm(gAeris.cfg.nightBrightness));
 }
 
 void setNotice(const char *message, uint32_t durationMs) {
@@ -200,6 +319,7 @@ void startWeatherRefresh(bool fullLoader, const char *headline = "Updating forec
   bool ok = weather.refreshAll();
   gAeris.rt.loading = false;
   gAeris.rt.timeSynced = time(nullptr) > 1700000000;
+  applyBacklightSchedule(false);
   if (ok) {
     gAeris.rt.hadFetchError = false;
     gAeris.rt.selectedHour = 0;
@@ -235,6 +355,7 @@ void startStation() {
   weather.startStationWeb();
   UI::drawLoading("Syncing the clock");
   waitForNtp(1800);
+  applyBacklightSchedule(true);
 
   if (gAeris.cfg.locationDirty || gAeris.cfg.place[0] == 0) {
     UI::drawLoading("Finding your sky");
@@ -243,6 +364,7 @@ void startStation() {
   UI::drawLoading("Updating forecast");
   bool ok = weather.refreshAll();
   gAeris.rt.loading = false;
+  applyBacklightSchedule(false);
   if (ok) {
     gAeris.rt.hadFetchError = false;
     gAeris.rt.selectedHour = 0;
@@ -281,6 +403,7 @@ void tickConnectivity() {
     weather.startStationWeb();
     beginNtp();
     waitForNtp(800);
+    applyBacklightSchedule(true);
     if (gAeris.cfg.locationDirty) weather.resolveLocation();
     gAeris.rt.loading = true;
     UI::refreshTopbar();
@@ -375,15 +498,13 @@ void handleSetting(SettingsAction action) {
       weather.saveConfig();
       showPage(PAGE_SETTINGS);
       break;
-    case SA_BRIGHT_DOWN:
-    case SA_BRIGHT_UP: {
-      int b = (int)gAeris.cfg.brightness + (action == SA_BRIGHT_UP ? 5 : -5);
-      gAeris.cfg.brightness = (uint8_t)constrain(b, 15, 100);
+    case SA_AUTO_DIM:
+      gAeris.cfg.autoDimEnabled = gAeris.cfg.autoDimEnabled ? 0 : 1;
       weather.saveConfig();
-      UI::applyBrightness(gAeris.cfg.brightness);
-      showPage(PAGE_SETTINGS);
+      applyBacklightSchedule(true);
+      UI::refreshLightingControl();
+      Serial.printf("[light] saved autoDim=%u nightBrightness=%u%%\n", gAeris.cfg.autoDimEnabled, gAeris.cfg.nightBrightness);
       break;
-    }
     case SA_REFRESH:
       currentPage = PAGE_NOW;
       startWeatherRefresh(true, "Updating forecast");
@@ -409,7 +530,13 @@ void handleTouchDown(int x, int y) {
   }
   if (currentPage == PAGE_SETTINGS) {
     SettingsAction act = UI::settingsActionAt(x, y);
-    if (act != SA_NONE) handleSetting(act);
+    if (act == SA_NIGHT_SLIDER) {
+      draggingNight = true;
+      nightSettingDirty = false;
+      previewNightBrightness(x);
+    } else if (act != SA_NONE) {
+      handleSetting(act);
+    }
     return;
   }
   if (currentPage == PAGE_HOURLY) {
@@ -431,6 +558,10 @@ void handleTouchDown(int x, int y) {
 
 // ─────────────────────────────── main loop ────────────────────────────────
 void tickClock() {
+  if (time(nullptr) > 1700000000 && !gAeris.rt.timeSynced) {
+    gAeris.rt.timeSynced = true;
+    applyBacklightSchedule(true);
+  }
   uint32_t now = appNowUtc();
   if (!now) return;
   char key[16];
@@ -470,10 +601,14 @@ void setup() {
 
   UI::begin();
   weather.begin();
-  Serial.printf("[boot] config saved=%s, ssid='%s', metric=%u, brightness=%u, cache=%s\n",
-                gAeris.cfg.ssid[0] ? "yes" : "no", gAeris.cfg.ssid, gAeris.cfg.metric, gAeris.cfg.brightness,
+  Serial.printf("[boot] config saved=%s, ssid='%s', metric=%u, autoDim=%u, nightBrightness=%u%%, cache=%s\n",
+                gAeris.cfg.ssid[0] ? "yes" : "no", gAeris.cfg.ssid, gAeris.cfg.metric,
+                gAeris.cfg.autoDimEnabled, gAeris.cfg.nightBrightness,
                 gAeris.wx.dailyCount > 0 ? "hit" : "empty");
-  UI::applyBrightness(gAeris.cfg.brightness);
+  // Safe full brightness until NTP gives us local time for the schedule.
+  UI::setBacklightPwm(BACKLIGHT_PWM_MAX);
+  currentBacklightPwm = BACKLIGHT_PWM_MAX;
+  lastBacklightCheckMs = millis();
 
   touch.begin();
   Serial.printf("[touch] XPT2046 on dedicated HSPI (CLK25/MISO39/MOSI32/CS33), calibration=%s, idleZ=%u\n",
@@ -487,6 +622,7 @@ void setup() {
   gAeris.rt.demoMode = true;
   gAeris.rt.wifiConnected = true;   // visual only: draws the signal bars, no radio work is done
   gAeris.rt.lastFetchAttemptMs = millis();
+  applyBacklightSchedule(true);
   runMode = MODE_RUN;
   currentPage = PAGE_NOW;
   Serial.printf("[demo] AERIS_DEMO_BUILD: showing sample forecast (%u hourly, %u daily), heap=%u\n", gAeris.wx.hourlyCount, gAeris.wx.dailyCount, (unsigned)ESP.getFreeHeap());
@@ -536,12 +672,20 @@ void loop() {
     Serial.printf("[touch] press x=%d y=%d z=%u raw=%u,%u page=%u\n", tx, ty, touch.pressure(), touch.rawX(), touch.rawY(), (unsigned)currentPage);
     handleTouchDown(tx, ty);
     if (runMode != MODE_RUN) return;
-  } else if (down && point && currentPage == PAGE_HOURLY) {
-    int idx = UI::hourIndexAt(tx, ty);
-    if (idx >= 0 && idx != gAeris.rt.selectedHour) {
-      gAeris.rt.selectedHour = idx;
-      showPage(PAGE_HOURLY);
+  } else if (down && point) {
+    if (currentPage == PAGE_HOURLY) {
+      int idx = UI::hourIndexAt(tx, ty);
+      if (idx >= 0 && idx != gAeris.rt.selectedHour) {
+        gAeris.rt.selectedHour = idx;
+        showPage(PAGE_HOURLY);
+      }
+    } else if (currentPage == PAGE_SETTINGS && draggingNight) {
+      previewNightBrightness(tx);
     }
+  }
+  if (!down && draggingNight) {
+    draggingNight = false;
+    commitNightBrightness();
   }
 
   tickConnectivity();
@@ -555,6 +699,7 @@ void loop() {
   }
 
   tickClock();
+  if ((uint32_t)(millis() - lastBacklightCheckMs) >= 60000UL) applyBacklightSchedule(false);
   tickNotice();
 
   if (currentPage == PAGE_NOW && gAeris.wx.dailyCount > 0 && millis() - lastAnimMs >= 105) {

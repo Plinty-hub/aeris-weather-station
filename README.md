@@ -6,6 +6,29 @@ A polished, touch-driven weather dashboard for the classic **ESP32‑2432S028 / 
 
 Every app screen in that gallery is composed from pixels read back from the ESP32's own ILI9341 GRAM — not a desktop mock-up. The full-size captures are in [docs/screenshots](docs/screenshots).
 
+## v1.1.0 — scheduled backlight dimming + Night Brightness
+
+The backlight on **GPIO 21** is now driven by an automatic, persisted schedule using the existing NTP-synchronised clock and the ESP32 Arduino core 3.x LEDC API.
+
+| Local time | Schedule | Hardware PWM |
+|---|---|---:|
+| 08:00–20:59 | Daytime | **255** (100%) |
+| 21:00–22:59 and 07:00–07:59 | Evening / morning transition | **100** (~40%) |
+| 23:00–06:59 | Night — user **Night Brightness** slider | **15–155** |
+| Any time, **Auto-Dim OFF** | Stay at daytime brightness | **255** |
+
+- `UI::setBacklightPwm()` calls `ledcAttach(21, 5000, 8)` once and `ledcWrite(21, value)` for every update. No legacy `ledcSetup()`/`ledcAttachPin()` or manual `digitalWrite(21, …)` remains in AERIS application code. TFT_eSPI's init briefly drives the pin high for full illumination; LEDC is attached immediately afterwards and takes ownership for all subsequent brightness control.
+- The schedule is checked once per minute in `loop()` and immediately on boot after NTP sync. Checks are pure integer/time arithmetic and never block animations or touch.
+- **Night Brightness** is adjustable from **10% to 60%** in 1% steps and maps linearly to **15–155 PWM**: 10%→15, 25%→57, 40%→99, 60%→155. The floor of 15 keeps the screen readable and recoverable; it can never be driven black.
+- **Settings** now has a touch-friendly rounded lighting card with an **Auto-Dim** pill switch (the whole row is tappable) and a horizontal **Night Brightness** slider with a live percentage readout. Only the 300×60 lighting card is repainted while dragging, not the whole screen.
+- Dragging during an active night period writes each new PWM value immediately as a live preview. During daytime, evening or with Auto-Dim off the slider still updates and saves its value without disturbing the current brightness.
+- **Persistence:** `nightBrightness` and `autoDimEnabled` are saved in the same `Preferences` config blob as the other station settings. The config migrates v3→v4 in place without losing Wi‑Fi credentials, city or calibration. Defaults: Auto-Dim **ON**, Night Brightness **25%**.
+- The built-in web portal now shows the same **Night brightness** slider (10–60%) and **Auto-dim on schedule** checkbox.
+
+Real hardware captures of the control at both slider limits, default, and with Auto-Dim off:
+
+![Night Brightness slider and Auto-Dim toggle states captured from the ESP32](docs/screenshots/backlight-states.png)
+
 ## v1.0.2 — air quality gauge readability
 
 On the Air page, the 60 px hero numeral style was too wide for the 76 px interior of the circular gauge. A real reading of **32** came right up to the arc on both sides.
@@ -50,8 +73,8 @@ The real overcast screen:
 | **Hourly** | A 24-hour temperature curve with a soft area fill, rain-probability bars, and touch/drag scrubbing. The detail strip follows your finger and shows the selected hour's condition, humidity, wind and rain chance. |
 | **7 Days** | Seven-day highs/lows, icons, rain chance and a colour-coded range bar for every day, normalised across the week. Today is highlighted. |
 | **Air** | European AQI gauge with band colour, plus PM2.5, PM10, ozone and NO₂ readings with scale bars. |
-| **Settings** | Toggle °C/km/h ↔ °F/mph, 24-hour ↔ 12-hour, adjust brightness in 5% steps, refresh immediately, reopen Wi‑Fi/city setup, or run touch calibration. |
-| **First-run setup** | A self-hosted captive portal: join the station's temporary Wi‑Fi on a phone, enter your home network and optionally a city, choose units/brightness, save. It restarts into the dashboard. |
+| **Settings** | Toggle °C/km/h ↔ °F/mph and 24-hour ↔ 12-hour, switch **Auto-Dim** on/off, drag **Night Brightness**, refresh immediately, reopen Wi‑Fi/city setup, or run touch calibration. |
+| **First-run setup** | A self-hosted captive portal: join the station's temporary Wi‑Fi on a phone, enter your home network and optionally a city, choose units, clock, night brightness and Auto-Dim, save. It restarts into the dashboard. |
 | **Resilience** | Forecast/air data are cached in NVS. A Wi‑Fi or API outage keeps the last forecast on screen with an `OFFLINE`/`CACHED` badge. Wi‑Fi is retried automatically; refresh runs every 10 minutes when online. |
 
 ### Built-in polish
@@ -59,7 +82,7 @@ The real overcast screen:
 - Five small, anti-aliased fonts generated from open-licensed **Outfit** and **Manrope**, with three adaptive sizes for the hero temperature.
 - Twelve weather-aware palettes and animated vector illustrations: clear day/night, partly cloudy, overcast, fog, drizzle, rain, freezing rain, snow, thunderstorm.
 - Ordered dithering on the dark page gradient to eliminate RGB565 banding.
-- Brightness uses the backlight PWM (15–100%), saved between boots.
+- Scheduled backlight uses 8-bit LEDC PWM on GPIO 21; night brightness and Auto-Dim survive reboots and power loss.
 - Every control is sized for fingers on a 320×240 resistive panel.
 - No image assets or font filesystems on the SD card; everything lives in flash.
 
@@ -88,7 +111,7 @@ The connected board is running the production build and is waiting in **SETUP MO
 2. The “Sign in to network” page normally opens by itself. If it does not, browse to **`http://192.168.4.1/`**.
 3. Enter your home Wi‑Fi name and password. AERIS only supports **2.4 GHz Wi‑Fi**.
 4. Leave **Use my network location** ticked to approximate your city from your internet connection, or untick it and enter a city plus optional two-letter country code (e.g. `Dublin`, `IE`).
-5. Pick units, clock format and brightness, then tap **Connect & wake the station**.
+5. Pick units, clock format, Auto-Dim and Night Brightness, then tap **Connect & wake the station**.
 6. The board restarts, resolves the location, syncs the time, fetches Open‑Meteo forecast + air quality, and shows the dashboard. First load normally takes roughly 10–25 seconds. If the Wi‑Fi password was wrong it comes back to setup mode so you can retry.
 
 If you change network later: **Settings → Wi‑Fi & city**. It brings up the same access point and form. No credentials have been preloaded or extracted from the computer.
@@ -100,7 +123,7 @@ When connected, the same setup page is also served at `http://<station-ip>/` on 
 - **Bottom bar:** Today · Hourly · 7 Days · Air · Settings.
 - **Today:** tap the weather orb at the top-right of the hero card to refresh immediately.
 - **Hourly:** tap or drag left/right across the chart to select an hour and update the detail strip.
-- **Settings:** each tile is a button. `−` / `+` adjust brightness in 5% steps. `Forecast → Refresh now` returns to Today and refetches. `Wi‑Fi & city` opens setup. `Touch → Calibrate touch` launches a four-point affine calibration wizard.
+- **Settings:** **Auto-Dim** switches the schedule on/off. Drag the **Night Brightness** slider horizontally between 10% and 60%; the percentage updates live and at night the physical backlight previews it immediately. During the day the schedule stays at 100%. `Refresh` returns to Today and refetches. `Wi‑Fi & city` opens setup. `Calibrate` launches the four-point affine touch wizard.
 - **Touch calibration:** tap Settings → Calibrate touch, then press and hold each cross centre for a moment. The station fits a least-squares affine transform from four captures, verifies the fit residual, and saves it to NVS. A published sample calibration is compiled in as a usable default; the earlier live run on this board detected presses and successfully navigated to Settings using it. Run calibration if taps feel offset for your individual panel.
 
 ## Rebuilding in Arduino IDE
@@ -112,7 +135,7 @@ When connected, the same setup page is also served at `http://<station-ip>/` on 
    - **ArduinoJson by Benoît Blanchon** — **7.4.3**
 3. Board settings used for the checked build: **ESP32 Dev Module**, 240 MHz CPU, 80 MHz flash, QIO, 4 MB, default partition scheme, PSRAM disabled, upload 921600, port COM3. The standard library config already present on this PC works with no edits.
 4. Board configuration lives in the TFT_eSPI library's [User_Setup.h](hardware/TFT_eSPI_User_Setup.h), not in this sketch. A fresh TFT_eSPI install needs those defines. The display must stay on the default VSPI port; do not add `USE_HSPI_PORT` for the display. No `XPT2046_Touchscreen` library is required.
-5. Click **Upload**. With core 3.3.12 the checked v1.0.2 build occupied **1,306,539 bytes (99%)** of the default app partition and **55,948 bytes** of static RAM. The margin is intentionally small; if you add large features, choose a larger app partition (e.g. Huge App) in Arduino IDE.
+5. Click **Upload**. With core 3.3.12 the checked v1.1.0 build occupied **1,306,655 bytes (99%)** of the default app partition and **55,956 bytes** of static RAM. The margin is intentionally small; if you add large features, choose a larger app partition (e.g. Huge App) in Arduino IDE.
 
 Command-line equivalent on this PC:
 
@@ -163,8 +186,9 @@ After a successful fetch the whole parsed forecast (~1.5 KB) is stored as a vers
 - Exercised all 12 weather palettes and every icon path on the hardware in a verification build (see `artifacts/hardware/variants/` in this workspace if you want the raw matrix).
 - After the user's phone video exposed the orb tearing, captured the stepped animation frames from the ESP32 again (ticks 0–30 individually, then 8, 16 … 56). The white foreground cloud stayed a constant 397 pixels in every captured frame and the rear layer changed only by its intended slide — no blank, half-drawn or flashing frames. Then built, uploaded and confirmed **v1.0.1** live with a real `Overcast, 10.3 C` forecast and ~211 KB free heap.
 - After the user's photo showed AQI **32** crowding the Air gauge, rendered and captured the reported value plus **99, 100, 153, 7** and the unavailable `--` state on the real display. Then built, uploaded and confirmed **v1.0.2** live; the Open-Meteo response on the station reported `EU AQI 32` for real, with the new face active.
+- v1.1.0 backlight tests on hardware: verified the complete local-time boundary sweep (08, 20 → 255; 21, 22, 07 → 100; 23, 00, 06 → night), all night slider stops (10% → PWM 15, 25% → 57, 40% → 99, 60% → 155), and Auto-Dim OFF → PWM 255. A simulated six-step finger drag produced six intermediate night PWM updates and repainted the lighting card in **94 ms total (~16 ms per redraw)**. Persistence was checked across two ESP32 resets. The production v1.1.0 station came up on NTP-synced local time, logged `DAY -> PWM 255`, fetched live weather, and reported `autoDim:true, nightBrightness:25` from `/api/status`.
 - Real touch input was detected on the XPT2046 HSPI bus and navigated from Air to Settings on the actual board. The default calibration mapping lined up with those taps. The four-point calibration workflow itself was compiled and reviewed but not physically completed during this session (it needs four deliberate holds).
-- **Still not physically exercised:** the four-hold touch-calibration wizard, dimming changes on the actual backlight, and long-duration power-cycle behaviour. These paths compile and their logic was reviewed; call them out if anything there looks off on your unit.
+- **Still not physically exercised:** the four-hold touch-calibration wizard and measured luminance at each PWM level. Schedule logic, PWM writes, persistence and the drag redraw path were exercised on the board; calibration logic compiled and was reviewed.
 
 ## Development / screenshot tools
 

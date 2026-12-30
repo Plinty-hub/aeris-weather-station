@@ -15,8 +15,8 @@ enum SettingsAction : uint8_t {
   SA_NONE = 0,
   SA_UNITS,
   SA_CLOCK,
-  SA_BRIGHT_DOWN,
-  SA_BRIGHT_UP,
+  SA_AUTO_DIM,
+  SA_NIGHT_SLIDER,
   SA_REFRESH,
   SA_PORTAL,
   SA_CALIBRATE
@@ -24,7 +24,8 @@ enum SettingsAction : uint8_t {
 
 namespace UI {
   void begin();
-  void applyBrightness(uint8_t percent);
+  void setBacklightPwm(uint8_t duty);
+  void refreshLightingControl();
   void drawBoot();
   void drawConnecting(const char *ssid, uint8_t percent);
   void drawLoading(const char *headline);
@@ -38,6 +39,7 @@ namespace UI {
   int navHit(int x, int y);                 // PageId or -1
   int hourIndexAt(int x, int y);             // 0..hourlyCount-1 or -1
   SettingsAction settingsActionAt(int x, int y);
+  uint8_t nightBrightnessAt(int x);         // maps slider touch X to 10..60 %
 
   // Calibration wizard drawing helpers (input lives in the main sketch).
   void drawCalibrationTarget(uint8_t index, uint16_t rawX, uint16_t rawY);

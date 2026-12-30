@@ -2,7 +2,7 @@
 #include <Arduino.h>
 
 // ───────────────────────────── AERIS identity ─────────────────────────────
-#define AERIS_VERSION       "1.0.2"
+#define AERIS_VERSION       "1.1.0"
 #define AERIS_NAME          "AERIS"
 #define SCREEN_W            320
 #define SCREEN_H            240
@@ -37,10 +37,23 @@
 #define FALLBACK_COUNTRY    "IE"
 
 #define CFG_MAGIC           0x41455253UL   // "AERS"
-#define CFG_VERSION         3
+#define CFG_VERSION         4
 #define WX_MAGIC            0x57454154UL   // "WEAT"
 #define WX_VERSION          2
 
 #define PREF_NS             "aeris"
 #define PREF_CFG            "cfg"
 #define PREF_CACHE          "cache"
+
+// ───────────────────────── Backlight schedule ─────────────────────────────
+// TFT_BL is GPIO 21 on this board. Core 3.x LEDC API: attach the pin once,
+// then write an 8-bit duty directly (0..255).
+#define BACKLIGHT_GPIO      21
+#define BACKLIGHT_FREQ_HZ   5000
+#define BACKLIGHT_PWM_MAX   255
+#define BACKLIGHT_EVENING   100   // ~40% at 21:00-22:59 and 07:00-07:59
+#define NIGHT_PCT_MIN       10
+#define NIGHT_PCT_MAX       60
+#define NIGHT_PCT_DEFAULT   25
+#define NIGHT_PWM_MIN       15
+#define NIGHT_PWM_MAX       155

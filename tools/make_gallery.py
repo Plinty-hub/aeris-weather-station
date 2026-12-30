@@ -71,7 +71,7 @@ tiles = [
     ("hourly.png", "02 / HOURLY", "Drag the curve to explore"),
     ("seven-day.png", "03 / 7 DAYS", "Temperature range bars"),
     ("air.png", "04 / AIR", "European AQI and pollutants"),
-    ("settings.png", "05 / SETTINGS", "Units, clock, brightness, touch"),
+    ("settings.png", "05 / SETTINGS", "Units, clock, auto-dim, touch"),
     ("portal.png", "06 / SETUP", "Wi-Fi and city from any phone"),
 ]
 for i, (fn, num, desc) in enumerate(tiles):
@@ -90,6 +90,6 @@ for i, (fn, num, desc) in enumerate(tiles):
     nw = d.textlength(num, font=f_num)
     d.text((x + 8 + nw + 8, y + tile_h + 18), desc, font=f_label, fill=(208, 225, 238))
 d.text((margin, H - 43), "Captured from the ESP32 framebuffer  /  320 x 240 pixels  /  no API key required", font=f_desc, fill=(121, 150, 174))
-d.text((W - margin, H - 43), "AERIS 1.0.2", font=f_label, fill=(223, 235, 244), anchor="ra")
+d.text((W - margin, H - 43), "AERIS 1.1.0", font=f_label, fill=(223, 235, 244), anchor="ra")
 bg.save(ROOT / "docs" / "gallery.png", optimize=True)
 print("gallery", bg.size, (ROOT / "docs" / "gallery.png").stat().st_size)
